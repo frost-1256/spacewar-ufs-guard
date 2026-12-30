@@ -1,0 +1,53 @@
+; SPDX-License-Identifier: MIT
+; EpiUfsGuard.inf - Boot-Start KMDF 1.33 Disk LowerFilter driver for UFS LUN protection.
+; Primitive filter INF: isolates the service binary in DriverStore (%13%),
+; required by Windows Driver INF verification (DIRID 13 / PnpLockdown = 1).
+; Boot-Start (StartType = 0) drivers run from DriverStore on Windows 10 1903+ / Windows 11.
+; Disk class LowerFilters registration ({4d36e967-e325-11ce-bfc1-08002be10318}) is performed
+; safely via scripts\install.ps1 so existing entries (e.g. EhStorClass) are always preserved.
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = DiskDrive
+ClassGuid   = {4d36e967-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = 12/30/2026,1.0.0.1
+CatalogFile = epiufsguard.cat
+PnpLockdown = 1
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+EpiUfsGuard.sys = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[DefaultInstall.NTarm64]
+CopyFiles = EpiUfsGuard.CopyFiles
+
+[EpiUfsGuard.CopyFiles]
+EpiUfsGuard.sys
+
+[DefaultInstall.NTarm64.Services]
+AddService = EpiUfsGuard, , EpiUfsGuard.Service
+
+[DefaultInstall.NTarm64.Wdf]
+KmdfService = EpiUfsGuard, EpiUfsGuard.Wdf
+
+[EpiUfsGuard.Service]
+DisplayName    = %ServiceName%
+ServiceType    = 1              ; SERVICE_KERNEL_DRIVER
+StartType      = 0              ; SERVICE_BOOT_START
+ErrorControl   = 0              ; SERVICE_ERROR_IGNORE (safe during boot)
+LoadOrderGroup = PnP Filter
+ServiceBinary  = %13%\EpiUfsGuard.sys
+
+[EpiUfsGuard.Wdf]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+ProviderName = "spacewar-woa"
+DiskName     = "UFS LUN Guard Filter Install Disk"
+ServiceName  = "UFS LUN Guard Disk LowerFilter (EpiUfsGuard)"

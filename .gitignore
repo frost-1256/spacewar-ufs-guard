@@ -1,0 +1,19 @@
+# Build outputs and binaries
+build/
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.exe
+*.dll
+*.sys
+*.cat
+
+# Runtime backups
+scripts/disk_lowerfilters_backup_*.txt
+
+# Editor artifacts
+.vscode/
+.vs/
