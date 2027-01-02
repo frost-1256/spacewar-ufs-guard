@@ -2,9 +2,12 @@
 
 Clean-room Windows 11 ARM64 Boot-Start (`StartType = 0`, `ErrorControl = 0`, `LoadOrderGroup = PnP Filter`) KMDF 1.33 Disk class LowerFilter (`EpiUfsGuard.sys`) protecting multi-LUN UFS 3.1 storage (e.g. Nothing Phone (1) / SM7325, LUN 0..5).
 
+**Live-verified on Windows 11 ARM64 22H2 and 26H2 (`26300.10253`)** paired with **`v38 RELEASE` UEFI `UfsGuardDxe`** (pre-OS layer) and `spacewar-modem` CoW RMTFS: `protectedLunMask = 0x3E` (UFS LUN 1–5 `IsReadOnly = True`, 0 writes to LUN 1–5).
+
 ## Interception Policy
 
-- **Non-UFS or unconfirmed disks (USB, VHDX, virtual, unresolved LUN):** strict zero-allocation `WDF_REQUEST_SEND_OPTION_SEND_AND_FORGET` pass-through. Bus confirmation requires `IOCTL_STORAGE_QUERY_PROPERTY` (`StorageAdapterProperty`) returning `BusType == BusTypeUfs (0x13)`.
+- **Non-UFS disks (USB, VHDX, virtual):** strict zero-allocation `WDF_REQUEST_SEND_OPTION_SEND_AND_FORGET` pass-through. Bus confirmation requires `IOCTL_STORAGE_QUERY_PROPERTY` (`StorageAdapterProperty`) returning `BusType == BusTypeUfs (0x13)`.
+- **Confirmed UFS disks with an unresolved LUN (fail-closed hardening, commit `f056994`):** stay on the **fail-closed write-protect path** — all mutating SCSI/SPTI opcodes and `IOCTL_DISK_IS_WRITABLE` are blocked with `STATUS_MEDIA_WRITE_PROTECTED`, preventing any raw write or `UNMAP` from reaching an unidentified UFS LUN (such as LUN 5 EFS).
 - **UFS LUN 0 (OS / userdata):**
   - Swallows `UNMAP (0x42)` -> `SRB_STATUS_SUCCESS`, `ScsiStatus = 0`, `STATUS_SUCCESS`, `Information = 0`.
   - Swallows `WRITE_SAME (0x41)` and `WRITE_SAME16 (0x93)` when `UNMAP` bit (`Cdb[1] & 0x08`) is set.
