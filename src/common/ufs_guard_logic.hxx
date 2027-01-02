@@ -417,13 +417,22 @@ inline uint8_t PolicyLunSource(uint32_t word) noexcept {
     return static_cast<uint8_t>((word >> 8) & 0xFFU);
 }
 
+inline bool PolicyIsUfsUnresolved(uint32_t word) noexcept {
+    return PolicyIsUfsConfirmed(word) && !PolicyIsLunValid(word);
+}
+
 inline bool PolicyIsLun0Guard(uint32_t word) noexcept {
     return PolicyIsUfsConfirmed(word) && PolicyIsLunValid(word) && (PolicyLun(word) == 0U);
 }
 
 inline bool PolicyIsWriteProtected(uint32_t word) noexcept {
-    if (!PolicyIsUfsConfirmed(word) || !PolicyIsLunValid(word)) {
+    if (!PolicyIsUfsConfirmed(word)) {
         return false;
+    }
+    // Fail-closed for positively confirmed UFS disks whose LUN could not be resolved
+    // (never risk raw writes/UNMAP to an unidentified UFS LUN such as LUN 5 EFS).
+    if (!PolicyIsLunValid(word)) {
+        return true;
     }
     const uint8_t lun = PolicyLun(word);
     return (lun >= 1U) && (lun <= kMaxProtectedLun);
@@ -662,12 +671,12 @@ inline bool IsMutatingScsiOpcode(uint8_t op) noexcept {
 }
 
 inline SrbDecision EvaluateScsiCommand(uint32_t policyWord, const uint8_t* cdb, uint32_t cdbLength) noexcept {
-    if (cdb == nullptr || cdbLength == 0U) {
+    if (!PolicyIsUfsConfirmed(policyWord)) {
         return SrbDecision::Allow;
     }
 
-    if (!PolicyIsUfsConfirmed(policyWord) || !PolicyIsLunValid(policyWord)) {
-        return SrbDecision::Allow;
+    if (cdb == nullptr || cdbLength == 0U) {
+        return PolicyIsWriteProtected(policyWord) ? SrbDecision::BlockWriteProtect : SrbDecision::Allow;
     }
 
     const uint8_t op = cdb[0];
@@ -912,7 +921,7 @@ inline bool InspectSpti(
 }
 
 inline SrbDecision EvaluateSptiCommand(uint32_t policyWord, const ParsedSpti& spti) noexcept {
-    if (!PolicyIsUfsConfirmed(policyWord) || !PolicyIsLunValid(policyWord)) {
+    if (!PolicyIsUfsConfirmed(policyWord)) {
         return SrbDecision::Allow;
     }
 

@@ -559,8 +559,9 @@ static VOID EvtIoInternalDeviceControl(
     FILTER_CONTEXT* ctx = GetFilterContext(WdfIoQueueGetDevice(Queue));
     const uint32_t policy = ReadPolicyWord(ctx);
 
-    // Fast path for non-UFS or unresolved disks: zero allocations, zero locks.
-    if (!PolicyIsUfsConfirmed(policy) || !PolicyIsLunValid(policy)) {
+    // Fast path for non-UFS disks: zero allocations, zero locks.
+    // Confirmed UFS disks with an unresolved LUN stay on the fail-closed write-protect path.
+    if (!PolicyIsUfsConfirmed(policy)) {
         SendAndForget(Request, ctx->Target);
         return;
     }
@@ -584,14 +585,15 @@ static VOID EvtIoInternalDeviceControl(
     }
 
     const SrbDecision decision = EvaluateScsiCommand(policy, srb.Cdb, srb.CdbLength);
-    const uint8_t lun = PolicyLun(policy);
+    const bool lunValid = PolicyIsLunValid(policy);
+    const uint8_t lun = lunValid ? PolicyLun(policy) : 0xFFU;
 
     switch (decision) {
         case SrbDecision::SwallowSuccess: {
             uint32_t ntSt = kNtStatusSuccess;
             ApplySrbAction(srb, decision, &ntSt);
             InterlockedIncrement64(&g_Stats.UnmapSwallowed);
-            if (lun < EPIUFSGUARD_MAX_LUNS) {
+            if (lunValid && lun < EPIUFSGUARD_MAX_LUNS) {
                 InterlockedIncrement64(&g_Stats.Luns[lun].UnmapSwallowed);
             }
             WdfRequestCompleteWithInformation(Request, static_cast<NTSTATUS>(ntSt), 0);
@@ -602,7 +604,7 @@ static VOID EvtIoInternalDeviceControl(
             uint32_t ntSt = kNtStatusMediaWriteProtected;
             ApplySrbAction(srb, decision, &ntSt);
             InterlockedIncrement64(&g_Stats.WriteBlocked);
-            if (lun < EPIUFSGUARD_MAX_LUNS) {
+            if (lunValid && lun < EPIUFSGUARD_MAX_LUNS) {
                 InterlockedIncrement64(&g_Stats.Luns[lun].WriteBlocked);
             }
             WdfRequestCompleteWithInformation(Request, static_cast<NTSTATUS>(ntSt), 0);
@@ -638,16 +640,18 @@ static VOID EvtIoDeviceControl(
     FILTER_CONTEXT* ctx = GetFilterContext(WdfIoQueueGetDevice(Queue));
     const uint32_t policy = ReadPolicyWord(ctx);
 
-    if (!PolicyIsUfsConfirmed(policy) || !PolicyIsLunValid(policy)) {
+    if (!PolicyIsUfsConfirmed(policy)) {
         SendAndForget(Request, ctx->Target);
         return;
     }
 
+    const bool lunValid = PolicyIsLunValid(policy);
+    const uint8_t lun = lunValid ? PolicyLun(policy) : 0xFFU;
+
     if (IoControlCode == IOCTL_DISK_IS_WRITABLE) {
         if (PolicyIsWriteProtected(policy)) {
-            const uint8_t lun = PolicyLun(policy);
             InterlockedIncrement64(&g_Stats.IsWritableBlocked);
-            if (lun < EPIUFSGUARD_MAX_LUNS) {
+            if (lunValid && lun < EPIUFSGUARD_MAX_LUNS) {
                 InterlockedIncrement64(&g_Stats.Luns[lun].IsWritableBlocked);
             }
             WdfRequestCompleteWithInformation(Request, STATUS_MEDIA_WRITE_PROTECTED, 0);
@@ -688,7 +692,6 @@ static VOID EvtIoDeviceControl(
         }
 
         const SrbDecision decision = EvaluateSptiCommand(policy, spti);
-        const uint8_t lun = PolicyLun(policy);
 
         if (decision == SrbDecision::SwallowSuccess) {
             uint32_t ntSt = kNtStatusSuccess;
@@ -703,7 +706,7 @@ static VOID EvtIoDeviceControl(
             }
             ApplySptiAction(spti, decision, &ntSt);
             InterlockedIncrement64(&g_Stats.UnmapSwallowed);
-            if (lun < EPIUFSGUARD_MAX_LUNS) {
+            if (lunValid && lun < EPIUFSGUARD_MAX_LUNS) {
                 InterlockedIncrement64(&g_Stats.Luns[lun].UnmapSwallowed);
             }
             WdfRequestCompleteWithInformation(Request, static_cast<NTSTATUS>(ntSt), info);
@@ -714,7 +717,7 @@ static VOID EvtIoDeviceControl(
             uint32_t ntSt = kNtStatusMediaWriteProtected;
             ApplySptiAction(spti, decision, &ntSt);
             InterlockedIncrement64(&g_Stats.WriteBlocked);
-            if (lun < EPIUFSGUARD_MAX_LUNS) {
+            if (lunValid && lun < EPIUFSGUARD_MAX_LUNS) {
                 InterlockedIncrement64(&g_Stats.Luns[lun].WriteBlocked);
             }
             WdfRequestCompleteWithInformation(Request, static_cast<NTSTATUS>(ntSt), 0);

@@ -199,8 +199,37 @@ void TestPolicyWords() {
     const uint32_t ufsNoLun = MakePolicyWord(true, false, 3U, EPIUFSGUARD_LUN_SRC_NONE);
     CHECK(PolicyIsUfsConfirmed(ufsNoLun));
     CHECK(!PolicyIsLunValid(ufsNoLun));
+    CHECK(PolicyIsUfsUnresolved(ufsNoLun));
     CHECK(!PolicyIsLun0Guard(ufsNoLun));
-    CHECK(!PolicyIsWriteProtected(ufsNoLun));
+    CHECK(PolicyIsWriteProtected(ufsNoLun));
+
+    // Unresolved UFS LUN must fail-closed on mutating & empty CDBs while still allowing reads/INQUIRY
+    for (uint8_t op : kMutatingOpcodes) {
+        const uint8_t cdb[16] = { op, 0x00U };
+        CHECK(EvaluateScsiCommand(ufsNoLun, cdb, 16U) == SrbDecision::BlockWriteProtect);
+    }
+    CHECK(EvaluateScsiCommand(ufsNoLun, nullptr, 0U) == SrbDecision::BlockWriteProtect);
+    for (uint8_t op : kBenignOpcodes) {
+        const uint8_t cdb[16] = { op };
+        CHECK(EvaluateScsiCommand(ufsNoLun, cdb, 16U) == SrbDecision::Allow);
+    }
+    {
+        const uint8_t ms6[6] = { kScsiOpModeSense6 };
+        const uint8_t ms10[10] = { kScsiOpModeSense10 };
+        CHECK(EvaluateScsiCommand(ufsNoLun, ms6, 6U) == SrbDecision::AllowTrackModeSense6);
+        CHECK(EvaluateScsiCommand(ufsNoLun, ms10, 10U) == SrbDecision::AllowTrackModeSense10);
+
+        ScsiPassThroughDirect64Wire sptd{};
+        sptd.Length = sizeof(sptd);
+        sptd.CdbLength = 10U;
+        sptd.DataIn = kScsiIoctlDataOut;
+        sptd.DataTransferLength = 512U;
+        sptd.Cdb[0] = kScsiOpWrite10;
+        ParsedSpti p{};
+        CHECK(InspectSpti(kIoctlScsiPassThroughDirect, &sptd, sizeof(sptd), false, &p));
+        CHECK(EvaluateSptiCommand(ufsNoLun, p) == SrbDecision::BlockWriteProtect);
+        CHECK(EvaluateSptiCommand(nonUfs, p) == SrbDecision::Allow);
+    }
 
     const uint32_t lun0 = MakePolicyWord(true, true, 0U, EPIUFSGUARD_LUN_SRC_SCSI_GET);
     CHECK(PolicyIsLun0Guard(lun0));
